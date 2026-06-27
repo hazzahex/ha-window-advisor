@@ -1,0 +1,33 @@
+# Window Advisor – helper switches (reference)
+#
+# These are the toggles the blueprints reference. You can either:
+#   A) Create them in the UI: Settings → Devices & Services → Helpers →
+#      + Create Helper → Toggle. (Easiest.)
+#   B) Or copy this file into your config as a package and reload.
+#
+# To use as a package, add this to configuration.yaml once:
+#   homeassistant:
+#     packages: !include_dir_named packages
+# then drop this file in <config>/packages/ and restart.
+#
+# You need exactly ONE master toggle. Add one per-room toggle only if you want
+# to be able to disable individual rooms; otherwise omit them and leave the
+# blueprint's "Per-room enable switch" input blank.
+
+input_boolean:
+  window_advisor_master:
+    name: Window Advisor – Master
+    icon: mdi:window-shutter-cog
+
+  # --- Optional per-room toggles (rename/duplicate to match your rooms) ---
+  window_advisor_bedroom:
+    name: Window Advisor – Bedroom
+    icon: mdi:bed
+
+  window_advisor_living_room:
+    name: Window Advisor – Living room
+    icon: mdi:sofa
+
+  window_advisor_study:
+    name: Window Advisor – Study
+    icon: mdi:desk

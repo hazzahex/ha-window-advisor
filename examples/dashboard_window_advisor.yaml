@@ -1,0 +1,38 @@
+# Window Advisor – example Lovelace dashboard card
+#
+# Paste into a dashboard (Edit dashboard → ⋮ → Edit in YAML → Add card → Manual),
+# then adjust entity_ids to match yours.
+
+type: vertical-stack
+cards:
+  # Whole-home headline
+  - type: markdown
+    content: >
+      ## 🪟 {{ state_attr('sensor.window_advice_summary', 'headline') }}
+      {% set opn = state_attr('sensor.window_advice_summary', 'open_rooms') %}
+      {% if opn %}**Open:** {{ opn | join(', ') }}{% endif %}
+
+  # Master + per-room enable switches
+  - type: entities
+    title: Controls
+    entities:
+      - entity: input_boolean.window_advisor_master
+        name: Master
+      - entity: input_boolean.window_advisor_bedroom
+        name: Bedroom enabled
+      - entity: input_boolean.window_advisor_living_room
+        name: Living room enabled
+      - entity: input_boolean.window_advisor_study
+        name: Study enabled
+
+  # Per-room advice with reason on tap
+  - type: glance
+    title: Window advice
+    show_state: true
+    entities:
+      - entity: sensor.bedroom_window_advice
+        name: Bedroom
+      - entity: sensor.living_room_window_advice
+        name: Living room
+      - entity: sensor.study_window_advice
+        name: Study

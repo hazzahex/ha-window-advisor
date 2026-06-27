@@ -1,0 +1,109 @@
+blueprint:
+  name: Window Advisor – Notify
+  description: >
+    Sends a mobile notification whenever a Window Advisor sensor changes its
+    recommendation (e.g. hold → open). Point it at a per-room advice sensor or
+    at the whole-home summary sensor.
+
+    Respects quiet hours and lets you choose which changes are worth a ping.
+    Add one instance per sensor you want alerts for.
+  domain: automation
+  source_url: https://github.com/hazzahex/ha-window-advisor/blob/main/blueprints/window_advisor_notify.yaml
+  input:
+    advice_sensor:
+      name: Advice sensor
+      description: A Window Advisor room sensor (or the whole-home summary sensor).
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+    notify_device:
+      name: Notify device
+      description: The phone/tablet (running the Home Assistant Companion app) to notify.
+      selector:
+        device:
+          filter:
+            - integration: mobile_app
+    notify_on:
+      name: Notify on
+      description: Which recommendation changes should trigger a notification.
+      default: open_close
+      selector:
+        select:
+          options:
+            - label: Open only
+              value: open_only
+            - label: Open and Close
+              value: open_close
+            - label: Every change (open / close / hold)
+              value: all
+    master_enable:
+      name: Master enable switch (optional)
+      description: If set, notifications are muted while the master switch is off.
+      default: ""
+      selector:
+        entity:
+          filter:
+            - domain: input_boolean
+    quiet_start:
+      name: Quiet hours start
+      description: No notifications from this time…
+      default: "22:00:00"
+      selector:
+        time:
+    quiet_end:
+      name: Quiet hours end
+      description: …until this time. Set both to the same value to disable quiet hours.
+      default: "07:00:00"
+      selector:
+        time:
+
+variables:
+  advice_sensor: !input advice_sensor
+  notify_device: !input notify_device
+  notify_on: !input notify_on
+  master_enable: !input master_enable
+  quiet_start: !input quiet_start
+  quiet_end: !input quiet_end
+
+trigger:
+  - platform: state
+    entity_id: !input advice_sensor
+
+condition:
+  # Ignore transitions into/out of unavailable, and the initial null state.
+  - condition: template
+    value_template: >-
+      {{ trigger.to_state is not none
+         and trigger.to_state.state not in ['unavailable', 'unknown', 'none', none]
+         and trigger.from_state is not none
+         and trigger.from_state.state != trigger.to_state.state }}
+  # Master switch (if configured) must be on.
+  - condition: template
+    value_template: "{{ master_enable in ['', none] or is_state(master_enable, 'on') }}"
+  # Only the selected kinds of change.
+  - condition: template
+    value_template: >-
+      {% set s = trigger.to_state.state %}
+      {{ (notify_on == 'all')
+         or (notify_on == 'open_only' and s == 'open')
+         or (notify_on == 'open_close' and s in ['open', 'close']) }}
+  # Outside quiet hours (handles windows that wrap past midnight).
+  - condition: template
+    value_template: >-
+      {% set n = now().hour * 60 + now().minute %}
+      {% set s = quiet_start.split(':')[0] | int * 60 + quiet_start.split(':')[1] | int %}
+      {% set e = quiet_end.split(':')[0] | int * 60 + quiet_end.split(':')[1] | int %}
+      {% if s == e %}true
+      {% elif s < e %}{{ not (s <= n < e) }}
+      {% else %}{{ not (n >= s or n < e) }}{% endif %}
+
+action:
+  - variables:
+      room_label: "{{ state_attr(advice_sensor, 'room') or trigger.to_state.name }}"
+      advice: "{{ trigger.to_state.state }}"
+      reason: "{{ state_attr(advice_sensor, 'reason') or state_attr(advice_sensor, 'headline') or '' }}"
+  - service: "notify.mobile_app_{{ device_attr(notify_device, 'name') | slugify }}"
+    data:
+      title: "Window Advisor: {{ advice | title }} — {{ room_label }}"
+      message: "{{ room_label }}: {{ advice }} window. {{ reason }}"

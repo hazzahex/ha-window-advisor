@@ -1,0 +1,62 @@
+blueprint:
+  name: Window Advisor – Whole-home summary
+  description: >
+    Whole-home roll-up of every Window Advisor room sensor. Auto-discovers all
+    rooms (no need to list them) by looking for sensors carrying the
+    `window_advisor_role: room` attribute, and produces a single headline plus
+    lists of which rooms to open, close, or leave alone.
+
+    Install this **once** for the whole home, after you've set up the per-room
+    sensors. Requires Home Assistant 2024.11 or newer.
+  domain: template
+  source_url: https://github.com/hazzahex/ha-window-advisor/blob/main/blueprints/window_advisor_aggregate.yaml
+  input:
+    master_enable:
+      name: Master enable switch (optional)
+      description: If set, the summary becomes unavailable while the master switch is off.
+      default: ""
+      selector:
+        entity:
+          filter:
+            - domain: input_boolean
+
+variables:
+  master_enable: !input master_enable
+  open_rooms: >-
+    {{ states.sensor
+       | selectattr('attributes.window_advisor_role', 'defined')
+       | selectattr('attributes.window_advisor_role', 'eq', 'room')
+       | selectattr('state', 'eq', 'open')
+       | map(attribute='attributes.room') | list }}
+  close_rooms: >-
+    {{ states.sensor
+       | selectattr('attributes.window_advisor_role', 'defined')
+       | selectattr('attributes.window_advisor_role', 'eq', 'room')
+       | selectattr('state', 'eq', 'close')
+       | map(attribute='attributes.room') | list }}
+  hold_rooms: >-
+    {{ states.sensor
+       | selectattr('attributes.window_advisor_role', 'defined')
+       | selectattr('attributes.window_advisor_role', 'eq', 'room')
+       | selectattr('state', 'eq', 'hold')
+       | map(attribute='attributes.room') | list }}
+  headline: >-
+    {% if open_rooms | count > 0 %}Ventilate now — open: {{ open_rooms | join(', ') }}
+    {% elif close_rooms | count > 0 %}Close up — {{ close_rooms | join(', ') }}
+    {% else %}No window action needed right now.{% endif %}
+
+sensor:
+  name: Window advice summary
+  state: "{{ open_rooms | count }}"
+  unit_of_measurement: rooms
+  availability: "{{ master_enable in ['', none] or is_state(master_enable, 'on') }}"
+  icon: >-
+    {% if open_rooms | count > 0 %}mdi:window-open-variant
+    {% elif close_rooms | count > 0 %}mdi:window-closed-variant
+    {% else %}mdi:home-thermometer{% endif %}
+  attributes:
+    headline: "{{ headline | trim }}"
+    open_rooms: "{{ open_rooms }}"
+    close_rooms: "{{ close_rooms }}"
+    hold_rooms: "{{ hold_rooms }}"
+    window_advisor_role: summary

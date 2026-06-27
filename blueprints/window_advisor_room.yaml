@@ -1,0 +1,293 @@
+blueprint:
+  name: Window Advisor – Room
+  description: >
+    Per-room window advice sensor. Compares this room's temperature and humidity
+    against outdoor conditions and recommends **open**, **close**, or **hold** to
+    cool the room and improve comfort.
+
+    The recommendation is dew-point aware: it only suggests opening when the
+    outside air is both **cooler AND drier** than the room, so you never trade a
+    little heat for a lot of mugginess.
+
+    Install this blueprint **once per room**. Each instance creates one sensor.
+    All instances obey a shared master `input_boolean`, plus an optional per-room
+    toggle, so you set up once and then manage day-to-day with simple switches.
+
+    Cooling-focused MVP. Requires Home Assistant 2024.11 or newer (template
+    blueprints). See the project README for the whole-home aggregate and the
+    notification automation.
+  domain: template
+  source_url: https://github.com/hazzahex/ha-window-advisor/blob/main/blueprints/window_advisor_room.yaml
+  input:
+    sensors_section:
+      name: Room sensors
+      icon: mdi:thermometer
+      collapsed: false
+      input:
+        room_name:
+          name: Room name
+          description: Friendly name for this room (used in notifications and the whole-home summary).
+          selector:
+            text:
+        indoor_temp:
+          name: Indoor temperature sensor
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  device_class: temperature
+        indoor_humidity:
+          name: Indoor humidity sensor
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  device_class: humidity
+    outdoor_section:
+      name: Outdoor conditions
+      icon: mdi:weather-partly-cloudy
+      collapsed: false
+      input:
+        weather_entity:
+          name: Weather entity
+          description: >
+            Source of outdoor temperature and humidity. Note that some weather
+            integrations (e.g. Met.no) do not publish a live humidity value — if
+            yours doesn't, also set the outdoor humidity override below.
+          selector:
+            entity:
+              filter:
+                - domain: weather
+        outdoor_humidity_override:
+          name: Outdoor humidity sensor (optional)
+          description: >
+            Use a real outdoor humidity sensor instead of (or as a fallback for)
+            the weather entity's humidity. Recommended if your weather entity has
+            no humidity attribute.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  device_class: humidity
+        outdoor_temp_override:
+          name: Outdoor temperature sensor (optional)
+          description: Use a real outdoor temperature sensor instead of the weather entity's temperature.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  device_class: temperature
+    enable_section:
+      name: Enable switches
+      icon: mdi:toggle-switch
+      collapsed: false
+      input:
+        master_enable:
+          name: Master enable switch
+          description: Global on/off for all Window Advisor rooms. When off, this sensor becomes unavailable.
+          selector:
+            entity:
+              filter:
+                - domain: input_boolean
+        room_enable:
+          name: Per-room enable switch (optional)
+          description: Optional toggle for just this room. When off, this sensor becomes unavailable.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: input_boolean
+    window_section:
+      name: Window contact (optional)
+      icon: mdi:window-closed-variant
+      collapsed: true
+      input:
+        window_contact:
+          name: Window contact sensor (optional)
+          description: >
+            If set, the advice gets smarter — it won't tell you to open a window
+            that's already open, and it can tell you to close one when conditions
+            turn unfavourable.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: binary_sensor
+                  device_class: window
+                - domain: binary_sensor
+                  device_class: opening
+    tuning_section:
+      name: Comfort targets & tuning
+      icon: mdi:tune
+      collapsed: true
+      input:
+        unit:
+          name: Temperature unit
+          description: >
+            Unit for the thresholds below and for the dew-point maths. "Auto"
+            reads the unit from your indoor temperature sensor.
+          default: auto
+          selector:
+            select:
+              options:
+                - label: Auto (from indoor sensor)
+                  value: auto
+                - label: Celsius (°C)
+                  value: C
+                - label: Fahrenheit (°F)
+                  value: F
+        max_indoor_temp:
+          name: Target indoor temperature
+          description: Stop recommending "open" once the room is at or below this temperature.
+          default: 24
+          selector:
+            number:
+              min: 15
+              max: 32
+              step: 0.5
+              unit_of_measurement: °
+              mode: box
+        dewpoint_ceiling:
+          name: Comfort dew-point ceiling
+          description: >
+            Upper comfort limit for the room's dew point. Below ~16 °C (61 °F)
+            feels comfortable/dry; above ~18 °C (64 °F) starts to feel muggy.
+          default: 16
+          selector:
+            number:
+              min: 8
+              max: 24
+              step: 0.5
+              unit_of_measurement: °
+              mode: box
+        temp_deadband:
+          name: Temperature dead-band
+          description: >
+            Outside must be at least this much cooler than the room before
+            "open" is suggested. Larger values give more stable, less twitchy advice.
+          default: 1.5
+          selector:
+            number:
+              min: 0
+              max: 5
+              step: 0.1
+              unit_of_measurement: °
+              mode: box
+        dewpoint_deadband:
+          name: Dew-point dead-band
+          description: Outside air must be at least this much drier (lower dew point) than the room before "open" is suggested.
+          default: 1.0
+          selector:
+            number:
+              min: 0
+              max: 5
+              step: 0.1
+              unit_of_measurement: °
+              mode: box
+
+variables:
+  # --- raw inputs ---
+  room_name: !input room_name
+  indoor_temp: !input indoor_temp
+  indoor_humidity: !input indoor_humidity
+  weather_entity: !input weather_entity
+  outdoor_humidity_override: !input outdoor_humidity_override
+  outdoor_temp_override: !input outdoor_temp_override
+  window_contact: !input window_contact
+  master_enable: !input master_enable
+  room_enable: !input room_enable
+  unit_cfg: !input unit
+  max_indoor_temp: !input max_indoor_temp
+  dewpoint_ceiling: !input dewpoint_ceiling
+  temp_deadband: !input temp_deadband
+  dewpoint_deadband: !input dewpoint_deadband
+
+  # --- unit handling (is the instance working in Fahrenheit?) ---
+  is_f: >-
+    {{ (unit_cfg if unit_cfg in ['C', 'F']
+        else (state_attr(indoor_temp, 'unit_of_measurement') or 'C'))
+       | string | upper in ['F', '°F', '℉'] }}
+
+  # --- raw readings (float or none) ---
+  tin_raw: "{{ states(indoor_temp) | float(none) }}"
+  rhin: "{{ states(indoor_humidity) | float(none) }}"
+  tout_raw: >-
+    {{ states(outdoor_temp_override) | float(none)
+       if (outdoor_temp_override not in ['', none] and has_value(outdoor_temp_override))
+       else state_attr(weather_entity, 'temperature') | float(none) }}
+  rhout: >-
+    {{ states(outdoor_humidity_override) | float(none)
+       if (outdoor_humidity_override not in ['', none] and has_value(outdoor_humidity_override))
+       else state_attr(weather_entity, 'humidity') | float(none) }}
+
+  # --- temperatures normalised to Celsius for the maths ---
+  tin_c: "{{ ((tin_raw - 32) * 5 / 9) if (tin_raw is not none and is_f) else tin_raw }}"
+  tout_c: "{{ ((tout_raw - 32) * 5 / 9) if (tout_raw is not none and is_f) else tout_raw }}"
+
+  # --- dew points via the Magnus formula (b = 17.62, c = 243.12 °C) ---
+  td_in: >-
+    {{ (243.12 * (log(rhin / 100) + (17.62 * tin_c) / (243.12 + tin_c))
+        / (17.62 - (log(rhin / 100) + (17.62 * tin_c) / (243.12 + tin_c)))) | round(2)
+       if (tin_c is not none and rhin is not none and rhin > 0) else none }}
+  td_out: >-
+    {{ (243.12 * (log(rhout / 100) + (17.62 * tout_c) / (243.12 + tout_c))
+        / (17.62 - (log(rhout / 100) + (17.62 * tout_c) / (243.12 + tout_c)))) | round(2)
+       if (tout_c is not none and rhout is not none and rhout > 0) else none }}
+
+  # --- thresholds normalised to Celsius (offsets for absolute temps, scale-only for deltas) ---
+  max_t_c: "{{ ((max_indoor_temp - 32) * 5 / 9) if is_f else max_indoor_temp }}"
+  ceil_c: "{{ ((dewpoint_ceiling - 32) * 5 / 9) if is_f else dewpoint_ceiling }}"
+  temp_db_c: "{{ (temp_deadband * 5 / 9) if is_f else temp_deadband }}"
+  dew_db_c: "{{ (dewpoint_deadband * 5 / 9) if is_f else dewpoint_deadband }}"
+
+  # --- derived comparisons (native bool / float / none) ---
+  temp_delta: "{{ (tin_c - tout_c) | round(2) if (tin_c is not none and tout_c is not none) else none }}"
+  dewpoint_delta: "{{ (td_in - td_out) | round(2) if (td_in is not none and td_out is not none) else none }}"
+  at_target: "{{ (tin_c is not none and tin_c <= max_t_c) and (td_in is not none and td_in <= ceil_c) }}"
+  win_open: "{{ is_state(window_contact, 'on') if window_contact not in ['', none] else none }}"
+  outside_better: >-
+    {{ temp_delta is not none and dewpoint_delta is not none
+       and temp_delta >= temp_db_c and dewpoint_delta >= dew_db_c }}
+
+  # --- the recommendation: open / close / hold ---
+  recommendation: >-
+    {% if rhout is none or td_out is none %}hold
+    {% elif at_target %}{{ 'close' if win_open == true else 'hold' }}
+    {% elif outside_better %}{{ 'hold' if win_open == true else 'open' }}
+    {% elif (temp_delta is not none and dewpoint_delta is not none
+             and (temp_delta <= 0 or dewpoint_delta <= 0) and win_open == true) %}close
+    {% else %}hold{% endif %}
+  reason: >-
+    {% if rhout is none or td_out is none %}Outdoor humidity unknown — staying cautious.
+    {% elif at_target %}Room already comfortable.{{ ' Window is open — close it to keep it that way.' if win_open == true else '' }}
+    {% elif outside_better %}{% if win_open == true %}Outside is cooler & drier — already airing out.{% else %}Outside is cooler & drier — open to ventilate.{% endif %}
+    {% elif (temp_delta is not none and dewpoint_delta is not none
+             and (temp_delta <= 0 or dewpoint_delta <= 0) and win_open == true) %}Outside is warmer/more humid — close to keep comfort.
+    {% else %}Hold — outside isn't favourable enough yet.{% endif %}
+
+sensor:
+  name: "{{ room_name }} window advice"
+  state: "{{ recommendation | trim }}"
+  availability: >-
+    {{ is_state(master_enable, 'on')
+       and (room_enable in ['', none] or is_state(room_enable, 'on'))
+       and tin_raw is not none and rhin is not none
+       and states(weather_entity) not in ['unknown', 'unavailable', '', none] }}
+  icon: >-
+    {% set s = recommendation | trim %}
+    {% if s == 'open' %}mdi:window-open-variant
+    {% elif s == 'close' %}mdi:window-closed-variant
+    {% else %}mdi:timer-sand{% endif %}
+  attributes:
+    room: "{{ room_name }}"
+    reason: "{{ reason | trim }}"
+    window_advisor_role: room
+    indoor_dewpoint: "{{ td_in }}"
+    outdoor_dewpoint: "{{ td_out }}"
+    dewpoint_delta: "{{ dewpoint_delta }}"
+    temp_delta: "{{ temp_delta }}"
+    window_open: "{{ win_open }}"
+    at_target: "{{ at_target }}"
+    unit: "{{ '°F' if is_f else '°C' }}"
