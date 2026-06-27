@@ -1,3 +1,4 @@
 # scratch / local
 venv/
 .DS_Store
+.impeccable/
